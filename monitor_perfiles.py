@@ -39,7 +39,7 @@ import winreg
 import winsound
 from pathlib import Path
 
-APP_VERSION = "1.1.2"
+APP_VERSION = "1.1.3"
 GITHUB_REPO = "Diegohernan1994/monitor-facebook"
 
 # ---------------------------------------------------------------------------
@@ -202,11 +202,21 @@ user32.TranslateMessage.argtypes = [POINTER(MSG)]
 user32.DispatchMessageW.argtypes = [POINTER(MSG)]
 user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
 user32.FindWindowW.restype = wintypes.HWND
+user32.SetWindowPos.argtypes = [
+    wintypes.HWND, wintypes.HWND, c_int, c_int, c_int, c_int, wintypes.UINT
+]
+user32.SetWindowPos.restype = wintypes.BOOL
 kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
 kernel32.GetModuleHandleW.restype = wintypes.HMODULE
 kernel32.CreateMutexW.argtypes = [c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
 kernel32.CreateMutexW.restype = wintypes.HANDLE
 kernel32.GetLastError.restype = wintypes.DWORD
+
+HWND_TOPMOST = ctypes.c_void_p(-1)
+SWP_NOSIZE = 0x0001
+SWP_NOMOVE = 0x0002
+SWP_NOACTIVATE = 0x0010
+SWP_SHOWWINDOW = 0x0040
 
 ERROR_ALREADY_EXISTS = 183
 SINGLE_INSTANCE_MUTEX = "Local\\MonitorPerfilesBrave_SingleInstance_v1"
@@ -731,7 +741,12 @@ if getattr(sys, "frozen", False):
 else:
     APP_DIR = Path(__file__).resolve().parent
 
-CONFIG_FILE = APP_DIR / "monitor_config.json"
+CONFIG_DIR = Path(os.path.expandvars(r"%APPDATA%\MonitorPerfiles"))
+try:
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    CONFIG_FILE = CONFIG_DIR / "monitor_config.json"
+except Exception:
+    CONFIG_FILE = APP_DIR / "monitor_config.json"
 
 DEFAULT_APPEARANCE = {
     "theme": "dark",          # "dark" | "light"
@@ -1016,14 +1031,7 @@ class FloatingBubble:
         )
         self.canvas.pack()
 
-        sw = root.winfo_screenwidth()
-        sh = root.winfo_screenheight()
-        bx = cfg.get("bubble_x")
-        by = cfg.get("bubble_y")
-        if bx is None or by is None or bx < 0 or by < 0 or bx > sw - 40 or by > sh - 40:
-            bx = sw - self.SIZE - 26
-            by = sh - self.SIZE - 86
-        self.win.geometry(f"{self.SIZE}x{self.SIZE}+{int(bx)}+{int(by)}")
+        self._set_default_or_clamped_position()
 
         self._drag_start_x = 0
         self._drag_start_y = 0
@@ -1038,6 +1046,36 @@ class FloatingBubble:
 
         self.draw()
         self.win.withdraw()
+
+    def _default_pos(self) -> tuple[int, int]:
+        sw = self.root.winfo_screenwidth()
+        sh = self.root.winfo_screenheight()
+        return max(16, sw - self.SIZE - 26), max(16, sh - self.SIZE - 86)
+
+    def _clamp_pos(self, x: int, y: int) -> tuple[int, int]:
+        sw = self.root.winfo_screenwidth()
+        sh = self.root.winfo_screenheight()
+        cx = max(8, min(int(x), sw - self.SIZE - 8))
+        cy = max(8, min(int(y), sh - self.SIZE - 48))
+        return cx, cy
+
+    def _set_default_or_clamped_position(self):
+        bx = self.cfg.get("bubble_x")
+        by = self.cfg.get("bubble_y")
+        if bx is None or by is None:
+            bx, by = self._default_pos()
+        else:
+            bx, by = self._clamp_pos(bx, by)
+        self.win.geometry(f"{self.SIZE}x{self.SIZE}+{bx}+{by}")
+
+    def reset_position(self):
+        bx, by = self._default_pos()
+        self.cfg["bubble_x"] = bx
+        self.cfg["bubble_y"] = by
+        save_config(self.cfg)
+        self.win.geometry(f"{self.SIZE}x{self.SIZE}+{bx}+{by}")
+        if self.visible:
+            self.show()
 
     def apply_palette(self, palette: dict):
         self.pal = palette
@@ -1078,10 +1116,26 @@ class FloatingBubble:
             self.draw()
 
     def show(self):
+        self._set_default_or_clamped_position()
         self.draw()
         self.win.deiconify()
+        self.win.state("normal")
         self.win.lift()
         self.win.attributes("-topmost", True)
+        self.win.update_idletasks()
+        try:
+            hwnd = self.win.winfo_id()
+            user32.SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            )
+        except Exception:
+            pass
         self.visible = True
 
     def hide(self):
@@ -1100,14 +1154,14 @@ class FloatingBubble:
         dy = event.y_root - self._drag_start_y
         if abs(dx) > 4 or abs(dy) > 4:
             self._dragged = True
-            nx = self._win_start_x + dx
-            ny = self._win_start_y + dy
+            nx, ny = self._clamp_pos(self._win_start_x + dx, self._win_start_y + dy)
             self.win.geometry(f"{self.SIZE}x{self.SIZE}+{nx}+{ny}")
 
     def _on_release(self, _event):
         if self._dragged:
-            self.cfg["bubble_x"] = self.win.winfo_x()
-            self.cfg["bubble_y"] = self.win.winfo_y()
+            nx, ny = self._clamp_pos(self.win.winfo_x(), self.win.winfo_y())
+            self.cfg["bubble_x"] = nx
+            self.cfg["bubble_y"] = ny
             save_config(self.cfg)
         else:
             self.on_open()
@@ -1123,6 +1177,7 @@ class FloatingBubble:
             bd=0,
         )
         menu.add_command(label="Abrir Perfiles  (Ctrl+Alt+P)", command=self.on_open)
+        menu.add_command(label="Mover a esquina inferior derecha", command=self.reset_position)
         menu.add_command(label="Ocultar burbuja (solo bandeja)", command=self.on_hide_only_tray)
         menu.add_separator()
         menu.add_command(label="Salir", command=self.on_exit)
@@ -1167,7 +1222,7 @@ class ProfileMonitorApp:
         self.var_autostart = tk.BooleanVar(value=is_autostart_enabled())
 
         self.root.attributes("-topmost", self.var_topmost.get())
-        self.root.protocol("WM_DELETE_WINDOW", lambda: self.minimize_to_bubble(show_bubble=True))
+        self.root.protocol("WM_DELETE_WINDOW", self.quit_app)
         self.root.bind("<Unmap>", self._on_root_unmap)
 
         self.bubble = FloatingBubble(
@@ -1201,8 +1256,19 @@ class ProfileMonitorApp:
 
     def _on_root_unmap(self, event):
         if event.widget is self.root and not self._suppress_unmap:
-            if self.root.state() == "iconic":
-                self.root.after(10, lambda: self.minimize_to_bubble(show_bubble=True))
+            self.root.after(60, self._check_minimized_to_bubble)
+
+    def _check_minimized_to_bubble(self):
+        if self._suppress_unmap or self.is_hidden:
+            return
+        try:
+            st = self.root.state()
+            frame_hex = self.root.wm_frame()
+            iconic_win = bool(user32.IsIconic(int(frame_hex, 16))) if frame_hex else False
+            if st == "iconic" or iconic_win:
+                self.minimize_to_bubble(show_bubble=True)
+        except Exception:
+            pass
 
     def _style_scrollbar(self):
         style = ttk.Style()
@@ -1517,8 +1583,15 @@ class ProfileMonitorApp:
                 self.bubble.hide()
                 self.root.deiconify()
                 self.root.state("normal")
+                self.root.update_idletasks()
                 self.root.lift()
                 self.root.focus_force()
+                try:
+                    frame_hex = self.root.wm_frame()
+                    if frame_hex:
+                        focus_window(int(frame_hex, 16))
+                except Exception:
+                    pass
                 self.is_hidden = False
             finally:
                 self._suppress_unmap = False
@@ -1685,11 +1758,11 @@ class ProfileMonitorApp:
                 "• Botón '–': minimiza esa ventana. Botón 'Abrir': lanza un perfil cerrado.",
                 "• Clic derecho en cualquier perfil: Traer al frente, Minimizar, Cerrar ventana, Favorito (★), Renombrar alias o Editar nota.",
             ]),
-            ("Burbuja flotante y atajo rápido", [
-                "• Al minimizar (_) o tocar (×), aparece la burbuja 'B'. Se puede arrastrar a cualquier esquina y recuerda su posición.",
+            ("Burbuja flotante y cierre", [
+                "• Al minimizar (_) o presionar Ctrl + Alt + P, el Monitor pasa a la burbuja flotante 'B' (siempre visible en pantalla).",
+                "• Puedes arrastrar la burbuja a cualquier esquina y hacerle 1 clic para volver a abrir el Monitor.",
                 "• Solo muestra el círculo de color con el número cuando hay una notificación real.",
-                "• Atajo global: Ctrl + Alt + P muestra u oculta el Monitor desde cualquier programa.",
-                "• Para cerrar el programa del todo: clic derecho en la burbuja o junto al reloj → Salir.",
+                "• Al tocar la (×) de arriba (o clic derecho en la burbuja → Salir), se cierra todo el programa por completo, incluida la burbuja.",
             ]),
             ("Personalización (pestaña Estilo)", [
                 "• Cambia entre tema Oscuro o Claro, tamaño de tipografía, color de la burbuja y color de alertas en vivo.",
@@ -2261,11 +2334,13 @@ class ProfileMonitorApp:
         prev.create_oval(34, 4, 58, 28, fill=p["alert"], outline=p["bg"], width=2)
         prev.create_text(46, 16, text="2", fill=p["alert_fg"], font=("Segoe UI", 8, "bold"))
 
-        # Reset button
+        # Reset buttons
         tk.Frame(wrap, bg=p["hairline"], height=1).pack(fill="x", pady=(0, 12))
+        btn_row = tk.Frame(wrap, bg=p["bg"])
+        btn_row.pack(fill="x")
         tk.Button(
-            wrap,
-            text="Restablecer valores por defecto",
+            btn_row,
+            text="Restablecer colores",
             command=self.reset_appearance,
             font=self.f(8),
             bg=p["surface"],
@@ -2273,10 +2348,24 @@ class ProfileMonitorApp:
             activebackground=p["surface_hover"],
             activeforeground=p["fg"],
             bd=0,
-            padx=12,
+            padx=10,
             pady=6,
             cursor="hand2",
-        ).pack(anchor="w")
+        ).pack(side="left", padx=(0, 8))
+        tk.Button(
+            btn_row,
+            text="Restablecer posición de burbuja",
+            command=self.bubble.reset_position,
+            font=self.f(8),
+            bg=p["surface"],
+            fg=p["fg"],
+            activebackground=p["surface_hover"],
+            activeforeground=p["fg"],
+            bd=0,
+            padx=10,
+            pady=6,
+            cursor="hand2",
+        ).pack(side="left")
 
     def _render_history(self, hist: list[dict], items_by_key: dict):
         for child in self.list_frame.winfo_children():
