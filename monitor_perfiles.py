@@ -38,7 +38,7 @@ import winreg
 import winsound
 from pathlib import Path
 
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.0.1"
 GITHUB_REPO = "Diegohernan1994/monitor-facebook"
 
 # ---------------------------------------------------------------------------
@@ -459,6 +459,57 @@ def set_autostart(enabled: bool) -> bool:
         return True
     except OSError:
         return False
+
+
+def ensure_start_menu_shortcut(cfg: dict) -> None:
+    """Create or refresh Start Menu shortcut automatically (zero admin required)."""
+    try:
+        start_programs = Path(os.path.expandvars(r"%APPDATA%\Microsoft\Windows\Start Menu\Programs"))
+        if not start_programs.exists():
+            return
+        lnk_path = start_programs / "Monitor Perfiles.lnk"
+        if getattr(sys, "frozen", False):
+            target = str(Path(sys.executable).resolve())
+            args = ""
+            workdir = str(Path(sys.executable).resolve().parent)
+        else:
+            pyw = Path(sys.executable).with_name("pythonw.exe")
+            target = str(pyw if pyw.exists() else Path(sys.executable))
+            args = f'"{Path(__file__).resolve()}"'
+            workdir = str(Path(__file__).resolve().parent)
+
+        expected_sig = f"{target}|{args}"
+        if lnk_path.exists() and cfg.get("start_shortcut_sig") == expected_sig:
+            return
+
+        vbs_path = Path(tempfile.gettempdir()) / f"mk_lnk_monitor_{os.getpid()}.vbs"
+        esc = lambda s: s.replace('"', '""')
+        vbs = (
+            'Set ws = CreateObject("WScript.Shell")\r\n'
+            f'Set sc = ws.CreateShortcut("{esc(str(lnk_path))}")\r\n'
+            f'sc.TargetPath = "{esc(target)}"\r\n'
+            f'sc.Arguments = "{esc(args)}"\r\n'
+            f'sc.WorkingDirectory = "{esc(workdir)}"\r\n'
+            'sc.Description = "Monitor de Perfiles Brave"\r\n'
+            'sc.Save\r\n'
+        )
+        vbs_path.write_text(vbs, encoding="utf-8")
+        subprocess.run(
+            ["wscript.exe", "//B", "//Nologo", str(vbs_path)],
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+        )
+        try:
+            vbs_path.unlink()
+        except Exception:
+            pass
+        if lnk_path.exists():
+            cfg["start_shortcut_sig"] = expected_sig
+            save_config(cfg)
+    except Exception:
+        pass
 
 
 # ---------------------------------------------------------------------------
@@ -947,6 +998,7 @@ class ProfileMonitorApp:
         self._style_scrollbar()
         self._build_ui()
         self.poll_loop()
+        threading.Thread(target=lambda: ensure_start_menu_shortcut(self.cfg), daemon=True).start()
         self.root.after(3000, self.check_updates_async)
 
     def _on_root_unmap(self, event):
