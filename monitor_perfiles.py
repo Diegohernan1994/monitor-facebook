@@ -23,6 +23,7 @@ from ctypes import (
     c_wchar,
     c_long,
 )
+import hashlib
 import json
 import os
 import re
@@ -38,7 +39,7 @@ import winreg
 import winsound
 from pathlib import Path
 
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.1.1"
 GITHUB_REPO = "Diegohernan1994/monitor-facebook"
 
 # ---------------------------------------------------------------------------
@@ -523,13 +524,33 @@ BRAVE_EXE_CANDIDATES = [
 ]
 
 UNREAD_START_RE = re.compile(r"^\(([\d.,]+)\)\s*")
-UNREAD_MAIL_RE = re.compile(
+UNREAD_MAIL_LABEL_RE = re.compile(
     r"\b(?:Recibidos|Inbox|Bandeja de entrada|No le[ií]dos|Unread)\s*\(([\d.,]+)\)",
     re.IGNORECASE,
 )
-UNREAD_NAMED_RE = re.compile(
-    r"\(([\d.,]+)\)\s+(?:Facebook|Messenger|Marketplace|WhatsApp|Instagram|Gmail)",
+UNREAD_MAIL_APP_TRAIL_RE = re.compile(
+    r"\b(Gmail|Outlook|Hotmail|Correo|Mail)\s*\(([\d.,]+)\)",
     re.IGNORECASE,
+)
+UNREAD_CHAT_TRAIL_RE = re.compile(
+    r"\b(WhatsApp|Messenger|Facebook|Marketplace|Instagram|Telegram)\s*\(([\d.,]+)\)",
+    re.IGNORECASE,
+)
+UNREAD_CHAT_NAMED_RE = re.compile(
+    r"\(([\d.,]+)\)\s+(Facebook|Messenger|Marketplace|WhatsApp|Instagram|Telegram)\b",
+    re.IGNORECASE,
+)
+
+MAIL_KEYWORDS = ("gmail", "outlook", "hotmail", "recibidos", "inbox", "bandeja de entrada", "yahoo mail", "proton mail")
+CHAT_KEYWORDS = (
+    ("messenger", "messenger"),
+    ("marketplace", "marketplace"),
+    ("facebook", "facebook"),
+    ("meta business", "facebook"),
+    ("business suite", "facebook"),
+    ("whatsapp", "whatsapp"),
+    ("instagram", "instagram"),
+    ("telegram", "telegram"),
 )
 
 
@@ -538,17 +559,62 @@ def parse_int_count(raw: str) -> int:
     return int(digits) if digits else 0
 
 
-def extract_unread_info(title: str) -> tuple[int, str]:
-    m = UNREAD_START_RE.search(title.strip())
-    if m:
-        return parse_int_count(m.group(1)), "chat"
-    m_named = UNREAD_NAMED_RE.search(title)
-    if m_named:
-        return parse_int_count(m_named.group(1)), "chat"
-    m_mail = UNREAD_MAIL_RE.search(title)
+def detect_mail_app_key(low_title: str) -> str:
+    if "gmail" in low_title:
+        return "gmail"
+    if "outlook" in low_title or "hotmail" in low_title:
+        return "outlook"
+    return "mail"
+
+
+def detect_chat_app_key(low_title: str) -> str | None:
+    for kw, app_key in CHAT_KEYWORDS:
+        if kw in low_title:
+            return app_key
+    return None
+
+
+def extract_unread_info(title: str) -> tuple[int, str, str]:
+    """Return (count, kind, app_key). Only matches real mail/chat apps to prevent false alerts."""
+    t = title.strip()
+    low = t.lower()
+
+    # 1. Mail apps: "Recibidos (6.068)", "Inbox (2,037)", "Gmail (3)", "(3) Gmail"
+    m_mail = UNREAD_MAIL_LABEL_RE.search(t)
     if m_mail:
-        return parse_int_count(m_mail.group(1)), "mail"
-    return 0, "none"
+        return parse_int_count(m_mail.group(1)), "mail", detect_mail_app_key(low)
+
+    m_mail_trail = UNREAD_MAIL_APP_TRAIL_RE.search(t)
+    if m_mail_trail:
+        return parse_int_count(m_mail_trail.group(2)), "mail", detect_mail_app_key(low)
+
+    m_start = UNREAD_START_RE.search(t)
+    if m_start:
+        cnt = parse_int_count(m_start.group(1))
+        if any(kw in low for kw in MAIL_KEYWORDS):
+            return cnt, "mail", detect_mail_app_key(low)
+        chat_app = detect_chat_app_key(low)
+        if chat_app:
+            return cnt, "chat", chat_app
+        # Unknown app like "(2026) Documento de trabajo" -> ignore to avoid false alerts
+        return 0, "none", "other"
+
+    # 2. Chat apps with trailing or inline count: "WhatsApp (2)", "Fer - (2) Facebook"
+    m_chat_trail = UNREAD_CHAT_TRAIL_RE.search(t)
+    if m_chat_trail:
+        return parse_int_count(m_chat_trail.group(2)), "chat", m_chat_trail.group(1).lower()
+
+    m_chat_named = UNREAD_CHAT_NAMED_RE.search(t)
+    if m_chat_named:
+        return parse_int_count(m_chat_named.group(1)), "chat", m_chat_named.group(2).lower()
+
+    # Known app open with 0 unread (still return accurate app_key for tab isolation)
+    if any(kw in low for kw in MAIL_KEYWORDS):
+        return 0, "mail", detect_mail_app_key(low)
+    chat_app = detect_chat_app_key(low)
+    if chat_app:
+        return 0, "chat", chat_app
+    return 0, "none", "other"
 
 
 def find_brave_exe() -> str | None:
@@ -623,15 +689,17 @@ def scan_brave_windows() -> list[dict]:
                 if title.endswith("- Brave"):
                     aumid = get_window_aumid(hwnd)
                     norm_dir = parse_brave_aumid(aumid)
-                    cnt, kind = extract_unread_info(title)
+                    clean_t = clean_brave_title(title)
+                    cnt, kind, app_key = extract_unread_info(clean_t)
                     results.append(
                         {
                             "hwnd": int(hwnd),
                             "norm_dir": norm_dir,
                             "raw_title": title,
-                            "clean_title": clean_brave_title(title),
+                            "clean_title": clean_t,
                             "unread": cnt,
                             "unread_kind": kind,
+                            "app_key": app_key,
                             "minimized": bool(user32.IsIconic(hwnd)),
                         }
                     )
@@ -830,32 +898,46 @@ def check_latest_release() -> dict | None:
                     break
         if not chosen or not chosen.get("browser_download_url"):
             return None
+        digest_raw = str(chosen.get("digest") or "").strip()
+        expected_sha256 = ""
+        if digest_raw.lower().startswith("sha256:"):
+            expected_sha256 = digest_raw.split(":", 1)[1].strip().lower()
         return {
             "version": tag,
             "url": chosen["browser_download_url"],
             "name": chosen.get("name", "MonitorPerfiles.exe"),
+            "sha256": expected_sha256,
         }
     except Exception:
         return None
 
 
-def download_update_file(url: str, dest: Path) -> bool:
+def download_update_file(url: str, dest: Path, expected_sha256: str = "") -> tuple[bool, str]:
+    if not expected_sha256 or len(expected_sha256) != 64:
+        return False, "El Release no incluye firma SHA-256 verificable"
     req = urllib.request.Request(url, headers={"User-Agent": f"MonitorPerfiles/{APP_VERSION}"})
+    hasher = hashlib.sha256()
     try:
         with urllib.request.urlopen(req, timeout=60) as resp, open(dest, "wb") as out:
             while True:
                 chunk = resp.read(65536)
                 if not chunk:
                     break
+                hasher.update(chunk)
                 out.write(chunk)
-        return dest.exists() and dest.stat().st_size > 500_000
-    except Exception:
+        if not dest.exists() or dest.stat().st_size <= 500_000:
+            raise ValueError("Archivo descargado incompleto")
+        actual_sha256 = hasher.hexdigest().lower()
+        if actual_sha256 != expected_sha256.lower():
+            raise ValueError("SHA-256 no coincide")
+        return True, actual_sha256
+    except Exception as exc:
         try:
             if dest.exists():
                 dest.unlink()
         except Exception:
             pass
-        return False
+        return False, str(exc)
 
 
 def launch_updater_script(new_exe: Path) -> None:
@@ -1053,9 +1135,9 @@ class ProfileMonitorApp:
         self.root.configure(bg=self.pal["bg"])
 
         self.profiles_cache = load_brave_profiles()
-        self.last_count_map: dict[str, int] = {}
-        self.baseline_map: dict[str, int] = {}
-        self.pending_delta: dict[str, int] = {}
+        self.last_count_map: dict[tuple[str, str], int] = {}
+        self.baseline_map: dict[tuple[str, str], int] = {}
+        self.pending_delta: dict[tuple[str, str], int] = {}
         self.alert_history: list[dict] = []
         self.last_render_signature = None
         self.placeholder_active = True
@@ -1658,22 +1740,23 @@ class ProfileMonitorApp:
 
         def worker():
             new_exe = APP_DIR / "MonitorPerfiles_new.exe"
-            ok = download_update_file(info["url"], new_exe)
+            ok, msg = download_update_file(info["url"], new_exe, info.get("sha256", ""))
             if ok:
                 self.root.after(0, lambda: self._finish_update(new_exe))
             else:
-                self.root.after(0, self._update_failed)
+                self.root.after(0, lambda m=msg: self._update_failed(m))
 
         threading.Thread(target=worker, daemon=True).start()
 
     def _finish_update(self, new_exe: Path):
-        self.lbl_update.config(text="Instalando y reiniciando...")
+        self.lbl_update.config(text="SHA-256 verificado · Reiniciando...")
         launch_updater_script(new_exe)
         self.quit_app()
 
-    def _update_failed(self):
+    def _update_failed(self, reason: str = ""):
         self.updating_now = False
-        self.lbl_update.config(text="Error al descargar actualización")
+        short = f"Error: {reason[:34]}" if reason else "Error al descargar actualización"
+        self.lbl_update.config(text=short)
         self.btn_update.config(text="Reintentar", state="normal")
 
     def hide_banner(self):
@@ -1742,9 +1825,10 @@ class ProfileMonitorApp:
             save_config(self.cfg)
             self.force_refresh()
 
-    def attend_window(self, norm_dir: str, hwnd: int, current_count: int):
-        self.baseline_map[norm_dir] = current_count
-        self.pending_delta[norm_dir] = 0
+    def attend_window(self, norm_dir: str, app_key: str, hwnd: int, current_count: int):
+        state_key = (norm_dir, app_key)
+        self.baseline_map[state_key] = current_count
+        self.pending_delta[state_key] = 0
         focus_window(hwnd)
         self.force_refresh()
 
@@ -1771,7 +1855,7 @@ class ProfileMonitorApp:
             hwnd = item["windows"][0]["hwnd"]
             menu.add_command(
                 label="Traer al frente",
-                command=lambda k=item["norm_dir"], h=hwnd, c=item["raw_count"]: self.attend_window(k, h, c),
+                command=lambda k=item["norm_dir"], a=item["app_key"], h=hwnd, c=item["raw_count"]: self.attend_window(k, a, h, c),
             )
             menu.add_command(label="Minimizar", command=lambda h=hwnd: minimize_window(h))
             menu.add_command(label="Cerrar ventana", command=lambda h=hwnd: self.close_profile_window(h))
@@ -1850,30 +1934,37 @@ class ProfileMonitorApp:
             primary = wins_sorted[0] if wins_sorted else None
             cur_count = primary["unread"] if primary else 0
             cur_kind = primary["unread_kind"] if primary else "none"
+            cur_app = primary["app_key"] if primary else "other"
 
             if not is_open:
-                self.last_count_map.pop(norm_dir, None)
-                self.baseline_map.pop(norm_dir, None)
-                self.pending_delta.pop(norm_dir, None)
+                for sk in [k for k in list(self.last_count_map.keys()) if k[0] == norm_dir]:
+                    self.last_count_map.pop(sk, None)
+                    self.baseline_map.pop(sk, None)
+                    self.pending_delta.pop(sk, None)
+                alert_count = 0
+                badge_text = ""
+            elif cur_kind == "none":
                 alert_count = 0
                 badge_text = ""
             else:
-                if norm_dir not in self.last_count_map:
-                    self.last_count_map[norm_dir] = cur_count
-                    self.baseline_map[norm_dir] = cur_count
-                    self.pending_delta[norm_dir] = 0
+                state_key = (norm_dir, cur_app)
+                if state_key not in self.last_count_map:
+                    self.last_count_map[state_key] = cur_count
+                    self.baseline_map[state_key] = cur_count
+                    self.pending_delta[state_key] = 0
                 else:
-                    prev_count = self.last_count_map[norm_dir]
+                    prev_count = self.last_count_map[state_key]
                     if cur_count > prev_count:
                         diff = cur_count - prev_count
-                        self.pending_delta[norm_dir] = self.pending_delta.get(norm_dir, 0) + diff
-                        delta_str = f"+{self.pending_delta[norm_dir]}"
+                        self.pending_delta[state_key] = self.pending_delta.get(state_key, 0) + diff
+                        delta_str = f"+{self.pending_delta[state_key]}"
                         newly_alerted.append((shown_name, delta_str))
                         self.alert_history.insert(
                             0,
                             {
                                 "time": time.strftime("%H:%M"),
                                 "norm_dir": norm_dir,
+                                "app_key": cur_app,
                                 "key_str": key_str,
                                 "dir_name": pinfo["dir_name"],
                                 "name": shown_name,
@@ -1882,12 +1973,12 @@ class ProfileMonitorApp:
                             },
                         )
                         del self.alert_history[30:]
-                    elif cur_count < self.baseline_map.get(norm_dir, cur_count):
-                        self.baseline_map[norm_dir] = cur_count
-                        self.pending_delta[norm_dir] = 0
-                    self.last_count_map[norm_dir] = cur_count
+                    elif cur_count < self.baseline_map.get(state_key, cur_count):
+                        self.baseline_map[state_key] = cur_count
+                        self.pending_delta[state_key] = 0
+                    self.last_count_map[state_key] = cur_count
 
-                delta = self.pending_delta.get(norm_dir, 0)
+                delta = self.pending_delta.get(state_key, 0)
                 if cur_kind == "mail":
                     alert_count = delta
                     badge_text = f"+{delta}" if delta > 0 else ""
@@ -1903,6 +1994,7 @@ class ProfileMonitorApp:
 
             item = {
                 "norm_dir": norm_dir,
+                "app_key": cur_app,
                 "key_str": key_str,
                 "dir_name": pinfo["dir_name"],
                 "base_name": base_name,
@@ -2243,7 +2335,7 @@ class ProfileMonitorApp:
             def on_click(_e, entry=h):
                 cur_it = items_by_key.get(entry["norm_dir"])
                 if cur_it and cur_it["is_open"]:
-                    self.attend_window(cur_it["norm_dir"], cur_it["windows"][0]["hwnd"], cur_it["raw_count"])
+                    self.attend_window(cur_it["norm_dir"], cur_it["app_key"], cur_it["windows"][0]["hwnd"], cur_it["raw_count"])
                 else:
                     self.launch_profile(entry["dir_name"])
 
@@ -2400,7 +2492,7 @@ class ProfileMonitorApp:
                 if it["is_open"]:
                     w.bind(
                         "<Button-1>",
-                        lambda _e, k=it["norm_dir"], h=it["windows"][0]["hwnd"], c=it["raw_count"]: self.attend_window(k, h, c),
+                        lambda _e, k=it["norm_dir"], a=it["app_key"], h=it["windows"][0]["hwnd"], c=it["raw_count"]: self.attend_window(k, a, h, c),
                     )
                 else:
                     w.bind(
