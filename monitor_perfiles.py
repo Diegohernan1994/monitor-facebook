@@ -1,11 +1,11 @@
 """
-Monitor de Perfiles — Solo Brave (Diseño Minimalista + Burbuja Flotante)
+Monitor de Perfiles — Solo Brave (Diseño Minimalista + Burbuja Flotante + Personalización)
 - Detecta automáticamente perfiles de Brave desde Local State.
 - Identifica ventanas abiertas/minimizadas vía Windows AppUserModelID (sin extensiones ni re-logins).
 - Detecta alertas nuevas en Facebook, Messenger, WhatsApp, Instagram y Gmail.
 - Al minimizar o cerrar a bandeja, muestra una burbuja flotante arrastrable con contador de notificaciones.
-- Incluye: Favoritos, Alias / diferenciación de nombres repetidos, Cerrar ventana, Historial de avisos,
-  Bandeja del reloj + Notificaciones nativas de Windows, Atajo global Ctrl+Alt+P e Inicio automático.
+- Pestaña de Personalización: tema claro/oscuro, tamaño de tipografía, color de burbuja y color de notificación.
+- Incluye: Favoritos, Alias, Notas, Cerrar ventana, Historial, Ayuda (?), Bandeja + Toast, Ctrl+Alt+P, Auto-inicio y Auto-actualizador.
 """
 
 import ctypes
@@ -38,7 +38,7 @@ import winreg
 import winsound
 from pathlib import Path
 
-APP_VERSION = "1.0.4"
+APP_VERSION = "1.1.0"
 GITHUB_REPO = "Diegohernan1994/monitor-facebook"
 
 # ---------------------------------------------------------------------------
@@ -422,7 +422,7 @@ class TrayAndHotkeyService:
 
 
 # ---------------------------------------------------------------------------
-# Auto-start with Windows (HKCU Run Registry)
+# Auto-start with Windows & Start Menu Shortcut
 # ---------------------------------------------------------------------------
 
 RUN_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -462,7 +462,6 @@ def set_autostart(enabled: bool) -> bool:
 
 
 def ensure_start_menu_shortcut(cfg: dict) -> None:
-    """Create or refresh Start Menu shortcut automatically (zero admin required)."""
     try:
         start_programs = Path(os.path.expandvars(r"%APPDATA%\Microsoft\Windows\Start Menu\Programs"))
         if not start_programs.exists():
@@ -643,7 +642,7 @@ def scan_brave_windows() -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
-# Local config (portable next to .exe or .py)
+# Local config & GitHub Releases Auto-Updater
 # ---------------------------------------------------------------------------
 
 if getattr(sys, "frozen", False):
@@ -652,6 +651,122 @@ else:
     APP_DIR = Path(__file__).resolve().parent
 
 CONFIG_FILE = APP_DIR / "monitor_config.json"
+
+DEFAULT_APPEARANCE = {
+    "theme": "dark",          # "dark" | "light"
+    "font_size": "normal",    # "small" | "normal" | "large"
+    "bubble_color": "#16181c",
+    "alert_color": "#ef4444",
+}
+
+BUBBLE_SWATCHES = [
+    ("Oscuro", "#16181c"),
+    ("Azul", "#2563eb"),
+    ("Naranja", "#ea580c"),
+    ("Verde", "#16a34a"),
+    ("Violeta", "#7c3aed"),
+    ("Blanco", "#ffffff"),
+]
+
+ALERT_SWATCHES = [
+    ("Rojo", "#ef4444"),
+    ("Naranja", "#f97316"),
+    ("Ámbar", "#eab308"),
+    ("Verde", "#22c55e"),
+    ("Azul", "#3b82f6"),
+    ("Fucsia", "#ec4899"),
+]
+
+FONT_OFFSETS = {"small": -1, "normal": 0, "large": 2}
+
+
+def hex_to_rgb(h: str) -> tuple[int, int, int]:
+    h = h.lstrip("#")
+    if len(h) != 6:
+        return (24, 25, 28)
+    return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+
+
+def is_light_color(hex_color: str) -> bool:
+    r, g, b = hex_to_rgb(hex_color)
+    luminance = 0.299 * r + 0.587 * g + 0.114 * b
+    return luminance > 165
+
+
+def mix_hex(c1: str, c2: str, t: float) -> str:
+    r1, g1, b1 = hex_to_rgb(c1)
+    r2, g2, b2 = hex_to_rgb(c2)
+    r = int(r1 + (r2 - r1) * t)
+    g = int(g1 + (g2 - g1) * t)
+    b = int(b1 + (b2 - b1) * t)
+    return f"#{r:02x}{g:02x}{b:02x}"
+
+
+def build_palette(cfg: dict) -> dict:
+    mode = cfg.get("theme", "dark")
+    alert = cfg.get("alert_color", "#ef4444")
+    bubble = cfg.get("bubble_color", "#16181c")
+    alert_fg = "#111214" if is_light_color(alert) else "#ffffff"
+
+    if mode == "light":
+        bg = "#f8fafc"
+        surface = "#e2e8f0"
+        surface_hover = "#cbd5e1"
+        hairline = "#cbd5e1"
+        fg = "#0f172a"
+        fg_muted = "#334155"
+        pill_active_bg = "#0f172a"
+        pill_active_fg = "#ffffff"
+        surface_alert = mix_hex(bg, alert, 0.14)
+        surface_alert_hover = mix_hex(bg, alert, 0.22)
+        scroll_bg = "#cbd5e1"
+        scroll_act = "#94a3b8"
+        banner_bg = alert
+        banner_fg = alert_fg
+        alert_sub_fg = fg
+    else:
+        bg = "#111214"
+        surface = "#1c1e22"
+        surface_hover = "#272a30"
+        hairline = "#2e3138"
+        fg = "#ffffff"
+        fg_muted = "#e4e4e7"
+        pill_active_bg = "#ffffff"
+        pill_active_fg = "#111214"
+        surface_alert = mix_hex(bg, alert, 0.22)
+        surface_alert_hover = mix_hex(bg, alert, 0.32)
+        scroll_bg = "#3f424b"
+        scroll_act = "#63666f"
+        banner_bg = mix_hex("#111214", alert, 0.42)
+        banner_fg = "#ffffff"
+        alert_sub_fg = "#ffffff"
+
+    return {
+        "mode": mode,
+        "bg": bg,
+        "surface": surface,
+        "surface_hover": surface_hover,
+        "surface_alert": surface_alert,
+        "surface_alert_hover": surface_alert_hover,
+        "hairline": hairline,
+        "fg": fg,
+        "fg_muted": fg_muted,
+        "pill_active_bg": pill_active_bg,
+        "pill_active_fg": pill_active_fg,
+        "pill_idle_bg": surface,
+        "pill_idle_fg": fg,
+        "dot_open": "#22c55e",
+        "dot_closed": "#71717a",
+        "alert": alert,
+        "alert_fg": alert_fg,
+        "banner_bg": banner_bg,
+        "banner_fg": banner_fg,
+        "alert_sub_fg": alert_sub_fg,
+        "bubble": bubble,
+        "bubble_fg": "#111214" if is_light_color(bubble) else "#ffffff",
+        "scroll_bg": scroll_bg,
+        "scroll_act": scroll_act,
+    }
 
 
 def load_config() -> dict:
@@ -664,6 +779,7 @@ def load_config() -> dict:
         "hide_generic": True,
         "bubble_x": None,
         "bubble_y": None,
+        **DEFAULT_APPEARANCE,
     }
     if CONFIG_FILE.exists():
         try:
@@ -680,10 +796,6 @@ def save_config(cfg: dict) -> None:
     except Exception:
         pass
 
-
-# ---------------------------------------------------------------------------
-# GitHub Releases Auto-Updater (Zero external dependencies)
-# ---------------------------------------------------------------------------
 
 def parse_semver(tag: str) -> tuple[int, ...]:
     nums = [int(x) for x in re.findall(r"\d+", tag or "")]
@@ -708,8 +820,7 @@ def check_latest_release() -> dict | None:
         assets = data.get("assets") or []
         chosen = None
         for a in assets:
-            name = str(a.get("name") or "")
-            if name.lower() == "monitorperfiles.exe":
+            if str(a.get("name") or "").lower() == "monitorperfiles.exe":
                 chosen = a
                 break
         if not chosen:
@@ -771,42 +882,24 @@ def launch_updater_script(new_exe: Path) -> None:
     )
 
 
-# ---------------------------------------------------------------------------
-# Minimalist High-Contrast Palette (White on Dark Charcoal)
-# ---------------------------------------------------------------------------
-
-BG = "#111214"
-SURFACE = "#1c1e22"
-SURFACE_HOVER = "#272a30"
-SURFACE_ALERT = "#2b161a"
-HAIRLINE = "#2e3138"
-FG = "#ffffff"
-FG_MUTED = "#e4e4e7"
-DOT_OPEN = "#22c55e"
-DOT_ALERT = "#ef4444"
-DOT_CLOSED = "#71717a"
-PILL_ACTIVE_BG = "#ffffff"
-PILL_ACTIVE_FG = "#111214"
-PILL_IDLE_BG = "#1c1e22"
-PILL_IDLE_FG = "#ffffff"
 TRANS_KEY = "#010203"
 
 
 # ---------------------------------------------------------------------------
-# Floating Notification Bubble (shown when main window is minimized / hidden)
+# Floating Notification Bubble
 # ---------------------------------------------------------------------------
 
 class FloatingBubble:
     SIZE = 62
 
-    def __init__(self, root: tk.Tk, cfg: dict, on_open, on_hide_only_tray, on_exit):
+    def __init__(self, root: tk.Tk, cfg: dict, palette: dict, on_open, on_hide_only_tray, on_exit):
         self.root = root
         self.cfg = cfg
+        self.pal = palette
         self.on_open = on_open
         self.on_hide_only_tray = on_hide_only_tray
         self.on_exit = on_exit
         self.alert_count = 0
-        self.open_count = 0
         self.visible = False
 
         self.win = tk.Toplevel(root)
@@ -828,7 +921,6 @@ class FloatingBubble:
         )
         self.canvas.pack()
 
-        # Default bottom-right position (or saved position)
         sw = root.winfo_screenwidth()
         sh = root.winfo_screenheight()
         bx = cfg.get("bubble_x")
@@ -852,41 +944,42 @@ class FloatingBubble:
         self.draw()
         self.win.withdraw()
 
+    def apply_palette(self, palette: dict):
+        self.pal = palette
+        self.draw()
+
     def draw(self):
         c = self.canvas
         c.delete("all")
         has_alert = self.alert_count > 0
 
-        # Main circle
-        fill_col = "#2b161a" if has_alert else "#16181c"
-        ring_col = DOT_ALERT if has_alert else "#ffffff"
+        fill_col = self.pal["bubble"]
+        ring_col = self.pal["alert"] if has_alert else ("#0f172a" if is_light_color(fill_col) else "#ffffff")
         c.create_oval(6, 10, 52, 56, fill=fill_col, outline=ring_col, width=2)
 
-        # Center label ("B" for Brave monitor)
         c.create_text(
             29,
             33,
             text="B",
-            fill="#ffffff",
+            fill=self.pal["bubble_fg"],
             font=("Segoe UI Semibold", 15),
         )
 
-        # Notification badge in top-right corner ONLY when there are real alerts
+        # Notification badge ONLY when there are real alerts
         if has_alert:
             txt = str(self.alert_count) if self.alert_count < 100 else "99+"
-            c.create_oval(34, 4, 58, 28, fill=DOT_ALERT, outline="#111214", width=2)
+            c.create_oval(34, 4, 58, 28, fill=self.pal["alert"], outline=self.pal["bg"], width=2)
             c.create_text(
                 46,
                 16,
                 text=txt,
-                fill="#ffffff",
+                fill=self.pal["alert_fg"],
                 font=("Segoe UI", 8, "bold"),
             )
 
-    def update_counts(self, alert_count: int, open_count: int):
-        if alert_count != self.alert_count or open_count != self.open_count:
+    def update_counts(self, alert_count: int):
+        if alert_count != self.alert_count:
             self.alert_count = alert_count
-            self.open_count = open_count
             self.draw()
 
     def show(self):
@@ -928,10 +1021,10 @@ class FloatingBubble:
         menu = tk.Menu(
             self.win,
             tearoff=0,
-            bg=SURFACE,
-            fg=FG,
-            activebackground=SURFACE_HOVER,
-            activeforeground=FG,
+            bg=self.pal["surface"],
+            fg=self.pal["fg"],
+            activebackground=self.pal["surface_hover"],
+            activeforeground=self.pal["fg"],
             bd=0,
         )
         menu.add_command(label="Abrir Perfiles  (Ctrl+Alt+P)", command=self.on_open)
@@ -951,12 +1044,14 @@ class FloatingBubble:
 class ProfileMonitorApp:
     def __init__(self, root: tk.Tk):
         self.root = root
-        self.root.title("Perfiles · Brave")
-        self.root.geometry("390x620")
-        self.root.minsize(340, 440)
-        self.root.configure(bg=BG)
-
         self.cfg = load_config()
+        self.pal = build_palette(self.cfg)
+
+        self.root.title("Perfiles · Brave")
+        self.root.geometry("415x630")
+        self.root.minsize(370, 460)
+        self.root.configure(bg=self.pal["bg"])
+
         self.profiles_cache = load_brave_profiles()
         self.last_count_map: dict[str, int] = {}
         self.baseline_map: dict[str, int] = {}
@@ -980,16 +1075,15 @@ class ProfileMonitorApp:
         self.root.protocol("WM_DELETE_WINDOW", lambda: self.minimize_to_bubble(show_bubble=True))
         self.root.bind("<Unmap>", self._on_root_unmap)
 
-        # Floating bubble
         self.bubble = FloatingBubble(
             root=self.root,
             cfg=self.cfg,
+            palette=self.pal,
             on_open=lambda: self.toggle_visibility(force_show=True),
             on_hide_only_tray=lambda: self.bubble.hide(),
             on_exit=self.quit_app,
         )
 
-        # Native tray icon + Ctrl+Alt+P hotkey
         self.tray = TrayAndHotkeyService(
             on_toggle_show=lambda force_show=False: self.root.after(0, lambda: self.toggle_visibility(force_show)),
             on_exit=lambda: self.root.after(0, self.quit_app),
@@ -1000,6 +1094,15 @@ class ProfileMonitorApp:
         self.poll_loop()
         threading.Thread(target=lambda: ensure_start_menu_shortcut(self.cfg), daemon=True).start()
         self.root.after(3000, self.check_updates_async)
+
+    def f(self, base_size: int, weight: str = "") -> tuple:
+        off = FONT_OFFSETS.get(self.cfg.get("font_size", "normal"), 0)
+        sz = max(7, base_size + off)
+        if weight == "semibold":
+            return ("Segoe UI Semibold", sz)
+        if weight == "bold":
+            return ("Segoe UI", sz, "bold")
+        return ("Segoe UI", sz)
 
     def _on_root_unmap(self, event):
         if event.widget is self.root and not self._suppress_unmap:
@@ -1015,56 +1118,37 @@ class ProfileMonitorApp:
         style.configure(
             "Minimal.Vertical.TScrollbar",
             gripcount=0,
-            background="#3f424b",
-            darkcolor=BG,
-            lightcolor=BG,
-            troughcolor=BG,
-            bordercolor=BG,
-            arrowcolor=BG,
+            background=self.pal["scroll_bg"],
+            darkcolor=self.pal["bg"],
+            lightcolor=self.pal["bg"],
+            troughcolor=self.pal["bg"],
+            bordercolor=self.pal["bg"],
+            arrowcolor=self.pal["bg"],
             width=6,
         )
-        style.map("Minimal.Vertical.TScrollbar", background=[("active", "#63666f")])
+        style.map("Minimal.Vertical.TScrollbar", background=[("active", self.pal["scroll_act"])])
 
     def _build_ui(self):
+        p = self.pal
+
         # Header
-        hdr = tk.Frame(self.root, bg=BG, padx=16, pady=14)
+        hdr = tk.Frame(self.root, bg=p["bg"], padx=16, pady=14)
         hdr.pack(fill="x")
         self.hdr_frame = hdr
 
-        tk.Label(
-            hdr,
-            text="Perfiles Brave",
-            font=("Segoe UI Semibold", 13),
-            fg=FG,
-            bg=BG,
-        ).pack(side="left")
+        self.lbl_title = tk.Label(hdr, text="Perfiles Brave", font=self.f(13, "semibold"), fg=p["fg"], bg=p["bg"])
+        self.lbl_title.pack(side="left")
 
-        tk.Label(
-            hdr,
-            text=f"v{APP_VERSION}",
-            font=("Segoe UI", 8),
-            fg=FG_MUTED,
-            bg=BG,
-        ).pack(side="left", padx=(6, 0), pady=(4, 0))
+        self.lbl_ver = tk.Label(hdr, text=f"v{APP_VERSION}", font=self.f(8), fg=p["fg_muted"], bg=p["bg"])
+        self.lbl_ver.pack(side="left", padx=(6, 0), pady=(4, 0))
 
-        self.lbl_summary = tk.Label(
-            hdr,
-            text="",
-            font=("Segoe UI", 9),
-            fg=FG_MUTED,
-            bg=BG,
-        )
+        self.lbl_summary = tk.Label(hdr, text="", font=self.f(9), fg=p["fg_muted"], bg=p["bg"])
         self.lbl_summary.pack(side="right", pady=(2, 0))
 
-        # Auto-update banner (hidden unless a newer GitHub Release exists)
-        self.update_frame = tk.Frame(self.root, bg="#172554", padx=16, pady=7)
+        # Auto-update banner
+        self.update_frame = tk.Frame(self.root, bg="#1d4ed8", padx=16, pady=7)
         self.lbl_update = tk.Label(
-            self.update_frame,
-            text="",
-            font=("Segoe UI", 8, "bold"),
-            fg="#ffffff",
-            bg="#172554",
-            anchor="w",
+            self.update_frame, text="", font=self.f(8, "bold"), fg="#ffffff", bg="#1d4ed8", anchor="w"
         )
         self.lbl_update.pack(side="left", fill="x", expand=True)
         self.btn_update = tk.Button(
@@ -1079,48 +1163,46 @@ class ProfileMonitorApp:
             padx=9,
             pady=2,
             cursor="hand2",
-            font=("Segoe UI", 8, "bold"),
+            font=self.f(8, "bold"),
         )
         self.btn_update.pack(side="right")
 
-        # Alert banner (hidden by default)
-        self.banner_frame = tk.Frame(self.root, bg="#3b151a", padx=16, pady=6)
+        # Alert banner
+        self.banner_frame = tk.Frame(self.root, bg=p["banner_bg"], padx=16, pady=6)
         self.lbl_banner = tk.Label(
-            self.banner_frame,
-            text="",
-            font=("Segoe UI", 8, "bold"),
-            fg="#ffffff",
-            bg="#3b151a",
-            anchor="w",
+            self.banner_frame, text="", font=self.f(8, "bold"), fg=p["banner_fg"], bg=p["banner_bg"], anchor="w"
         )
         self.lbl_banner.pack(side="left", fill="x", expand=True)
-        tk.Button(
+        self.btn_banner_close = tk.Button(
             self.banner_frame,
             text="×",
             command=self.hide_banner,
-            bg="#3b151a",
-            fg="#ffffff",
+            bg=p["banner_bg"],
+            fg=p["banner_fg"],
             bd=0,
-            activebackground="#3b151a",
-            activeforeground=FG,
+            activebackground=p["banner_bg"],
+            activeforeground=p["banner_fg"],
             cursor="hand2",
-            font=("Segoe UI", 10),
-        ).pack(side="right")
+            font=self.f(10),
+        )
+        self.btn_banner_close.pack(side="right")
 
         # Search bar
-        search_outer = tk.Frame(self.root, bg=BG, padx=16)
-        search_outer.pack(fill="x", pady=(0, 10))
+        self.search_outer = tk.Frame(self.root, bg=p["bg"], padx=16)
+        self.search_outer.pack(fill="x", pady=(0, 10))
 
-        search_box = tk.Frame(search_outer, bg=SURFACE, highlightbackground=HAIRLINE, highlightthickness=1)
-        search_box.pack(fill="x")
+        self.search_box = tk.Frame(
+            self.search_outer, bg=p["surface"], highlightbackground=p["hairline"], highlightthickness=1
+        )
+        self.search_box.pack(fill="x")
 
         self.ent_search = tk.Entry(
-            search_box,
-            bg=SURFACE,
-            fg=FG_MUTED,
-            insertbackground=FG,
+            self.search_box,
+            bg=p["surface"],
+            fg=p["fg_muted"],
+            insertbackground=p["fg"],
             bd=0,
-            font=("Segoe UI", 9),
+            font=self.f(9),
         )
         self.ent_search.insert(0, "Buscar perfil...")
         self.ent_search.bind("<FocusIn>", self._on_search_focus_in)
@@ -1128,44 +1210,44 @@ class ProfileMonitorApp:
         self.ent_search.bind("<KeyRelease>", self._on_search_key)
         self.ent_search.pack(fill="x", padx=10, ipady=6)
 
-        # Filters row (clean, Brave-only)
-        filters = tk.Frame(self.root, bg=BG, padx=16)
-        filters.pack(fill="x", pady=(0, 10))
+        # Tabs row (includes Estilo)
+        self.filters_frame = tk.Frame(self.root, bg=p["bg"], padx=16)
+        self.filters_frame.pack(fill="x", pady=(0, 10))
 
         self.status_btns = {}
-        for label in ("Alertas", "Abiertos", "Todos", "Historial"):
+        for label in ("Alertas", "Abiertos", "Todos", "Historial", "Estilo"):
             b = tk.Button(
-                filters,
+                self.filters_frame,
                 text=label,
                 command=lambda v=label: self.set_status_filter(v),
-                font=("Segoe UI", 8, "bold"),
+                font=self.f(8, "bold"),
                 bd=0,
-                padx=10,
+                padx=9,
                 pady=4,
                 cursor="hand2",
-                activebackground=SURFACE_HOVER,
-                activeforeground=FG,
+                activebackground=p["surface_hover"],
+                activeforeground=p["fg"],
             )
-            b.pack(side="left", padx=(0, 5))
+            b.pack(side="left", padx=(0, 4))
             self.status_btns[label] = b
 
         self._style_filters()
 
-        # Hairline divider
-        tk.Frame(self.root, bg=HAIRLINE, height=1).pack(fill="x")
+        self.div_top = tk.Frame(self.root, bg=p["hairline"], height=1)
+        self.div_top.pack(fill="x")
 
-        # Scrollable list
-        container = tk.Frame(self.root, bg=BG)
-        container.pack(fill="both", expand=True)
+        # Scrollable body
+        self.container = tk.Frame(self.root, bg=p["bg"])
+        self.container.pack(fill="both", expand=True)
 
-        self.canvas = tk.Canvas(container, bg=BG, highlightthickness=0)
-        scrollbar = ttk.Scrollbar(
-            container,
+        self.canvas = tk.Canvas(self.container, bg=p["bg"], highlightthickness=0)
+        self.scrollbar = ttk.Scrollbar(
+            self.container,
             orient="vertical",
             command=self.canvas.yview,
             style="Minimal.Vertical.TScrollbar",
         )
-        self.list_frame = tk.Frame(self.canvas, bg=BG)
+        self.list_frame = tk.Frame(self.canvas, bg=p["bg"])
 
         self.list_frame.bind(
             "<Configure>",
@@ -1176,76 +1258,141 @@ class ProfileMonitorApp:
             "<Configure>",
             lambda e: self.canvas.itemconfig(self.canvas_window, width=e.width),
         )
-        self.canvas.configure(yscrollcommand=scrollbar.set)
+        self.canvas.configure(yscrollcommand=self.scrollbar.set)
 
         self.canvas.pack(side="left", fill="both", expand=True)
-        scrollbar.pack(side="right", fill="y", padx=(0, 2), pady=4)
+        self.scrollbar.pack(side="right", fill="y", padx=(0, 2), pady=4)
         self.canvas.bind_all("<MouseWheel>", self._on_mousewheel)
 
-        # Footer controls
-        tk.Frame(self.root, bg=HAIRLINE, height=1).pack(fill="x")
-        footer = tk.Frame(self.root, bg=BG, padx=12, pady=7)
-        footer.pack(fill="x")
+        # Footer
+        self.div_bot = tk.Frame(self.root, bg=p["hairline"], height=1)
+        self.div_bot.pack(fill="x")
+        self.footer = tk.Frame(self.root, bg=p["bg"], padx=12, pady=7)
+        self.footer.pack(fill="x")
 
-        self.btn_pin = self._make_footer_toggle(footer, "Fijo", self.toggle_topmost)
+        self.btn_pin = self._make_footer_toggle(self.footer, "Fijo", self.toggle_topmost)
         self.btn_pin.pack(side="left", padx=(0, 5))
 
-        self.btn_sound = self._make_footer_toggle(footer, "Sonido", self.toggle_sound)
+        self.btn_sound = self._make_footer_toggle(self.footer, "Sonido", self.toggle_sound)
         self.btn_sound.pack(side="left", padx=(0, 5))
 
-        self.btn_generic = self._make_footer_toggle(footer, "Sin vacíos", self.toggle_generic)
+        self.btn_generic = self._make_footer_toggle(self.footer, "Sin vacíos", self.toggle_generic)
         self.btn_generic.pack(side="left", padx=(0, 5))
 
-        self.btn_auto = self._make_footer_toggle(footer, "Auto", self.toggle_autostart)
+        self.btn_auto = self._make_footer_toggle(self.footer, "Auto", self.toggle_autostart)
         self.btn_auto.pack(side="left")
 
-        tk.Button(
-            footer,
+        self.btn_help = tk.Button(
+            self.footer,
             text="?",
             command=self.open_help_window,
-            font=("Segoe UI", 8, "bold"),
-            bg=SURFACE,
-            fg=FG,
-            activebackground=SURFACE_HOVER,
-            activeforeground=FG,
+            font=self.f(8, "bold"),
+            bg=p["surface"],
+            fg=p["fg"],
+            activebackground=p["surface_hover"],
+            activeforeground=p["fg"],
             bd=0,
             padx=7,
             pady=2,
             cursor="hand2",
-        ).pack(side="right", padx=(6, 0))
+        )
+        self.btn_help.pack(side="right", padx=(6, 0))
 
-        tk.Button(
-            footer,
+        self.btn_reload = tk.Button(
+            self.footer,
             text="Recargar",
             command=self.reload_profiles_disk,
-            font=("Segoe UI", 8),
-            bg=BG,
-            fg=FG,
-            activebackground=SURFACE,
-            activeforeground=FG,
+            font=self.f(8),
+            bg=p["bg"],
+            fg=p["fg"],
+            activebackground=p["surface"],
+            activeforeground=p["fg"],
             bd=0,
             padx=6,
             pady=2,
             cursor="hand2",
-        ).pack(side="right")
+        )
+        self.btn_reload.pack(side="right")
 
         self._style_footer_toggles()
+
+    def apply_appearance(self):
+        """Re-apply theme, typography size, bubble color and alert color live."""
+        self.pal = build_palette(self.cfg)
+        p = self.pal
+        self._style_scrollbar()
+        self.bubble.apply_palette(p)
+
+        self.root.configure(bg=p["bg"])
+        self.hdr_frame.configure(bg=p["bg"])
+        self.lbl_title.configure(bg=p["bg"], fg=p["fg"], font=self.f(13, "semibold"))
+        self.lbl_ver.configure(bg=p["bg"], fg=p["fg_muted"], font=self.f(8))
+        self.lbl_summary.configure(bg=p["bg"], font=self.f(9))
+
+        self.banner_frame.configure(bg=p["banner_bg"])
+        self.lbl_banner.configure(bg=p["banner_bg"], fg=p["banner_fg"], font=self.f(8, "bold"))
+        self.btn_banner_close.configure(
+            bg=p["banner_bg"], fg=p["banner_fg"], activebackground=p["banner_bg"], activeforeground=p["banner_fg"]
+        )
+        self.lbl_update.configure(font=self.f(8, "bold"))
+        self.btn_update.configure(font=self.f(8, "bold"))
+
+        self.search_outer.configure(bg=p["bg"])
+        self.search_box.configure(bg=p["surface"], highlightbackground=p["hairline"])
+        self.ent_search.configure(
+            bg=p["surface"],
+            fg=p["fg_muted"] if self.placeholder_active else p["fg"],
+            insertbackground=p["fg"],
+            font=self.f(9),
+        )
+
+        self.filters_frame.configure(bg=p["bg"])
+        for b in self.status_btns.values():
+            b.configure(font=self.f(8, "bold"), activebackground=p["surface_hover"], activeforeground=p["fg"])
+        self._style_filters()
+
+        self.div_top.configure(bg=p["hairline"])
+        self.container.configure(bg=p["bg"])
+        self.canvas.configure(bg=p["bg"])
+        self.list_frame.configure(bg=p["bg"])
+
+        self.div_bot.configure(bg=p["hairline"])
+        self.footer.configure(bg=p["bg"])
+        for b in (self.btn_pin, self.btn_sound, self.btn_generic, self.btn_auto):
+            b.configure(font=self.f(8), activebackground=p["surface_hover"], activeforeground=p["fg"])
+        self.btn_help.configure(
+            font=self.f(8, "bold"),
+            bg=p["surface"],
+            fg=p["fg"],
+            activebackground=p["surface_hover"],
+            activeforeground=p["fg"],
+        )
+        self.btn_reload.configure(
+            font=self.f(8),
+            bg=p["bg"],
+            fg=p["fg"],
+            activebackground=p["surface"],
+            activeforeground=p["fg"],
+        )
+        self._style_footer_toggles()
+        self.force_refresh()
 
     def _make_footer_toggle(self, parent, text, cmd):
         return tk.Button(
             parent,
             text=text,
             command=cmd,
-            font=("Segoe UI", 8),
+            font=self.f(8),
             bd=0,
             padx=7,
             pady=2,
             cursor="hand2",
-            activebackground=SURFACE_HOVER,
-            activeforeground=FG,
+            activebackground=self.pal["surface_hover"],
+            activeforeground=self.pal["fg"],
         )
 
     def _style_footer_toggles(self):
+        p = self.pal
         pairs = (
             (self.btn_pin, self.var_topmost.get()),
             (self.btn_sound, self.var_sound.get()),
@@ -1254,8 +1401,8 @@ class ProfileMonitorApp:
         )
         for btn, active in pairs:
             btn.configure(
-                bg=PILL_ACTIVE_BG if active else SURFACE,
-                fg=PILL_ACTIVE_FG if active else FG,
+                bg=p["pill_active_bg"] if active else p["surface"],
+                fg=p["pill_active_fg"] if active else p["fg"],
             )
 
     def minimize_to_bubble(self, show_bubble: bool = True):
@@ -1297,14 +1444,14 @@ class ProfileMonitorApp:
     def _on_search_focus_in(self, _e):
         if self.placeholder_active:
             self.ent_search.delete(0, "end")
-            self.ent_search.configure(fg=FG)
+            self.ent_search.configure(fg=self.pal["fg"])
             self.placeholder_active = False
 
     def _on_search_focus_out(self, _e):
         if not self.ent_search.get().strip():
             self.ent_search.delete(0, "end")
             self.ent_search.insert(0, "Buscar perfil...")
-            self.ent_search.configure(fg=FG_MUTED)
+            self.ent_search.configure(fg=self.pal["fg_muted"])
             self.placeholder_active = True
             self.var_search.set("")
             self.force_refresh()
@@ -1318,12 +1465,13 @@ class ProfileMonitorApp:
         self.canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
 
     def _style_filters(self):
+        p = self.pal
         cur = self.var_status.get()
         for k, b in self.status_btns.items():
             if k == cur:
-                b.configure(bg=PILL_ACTIVE_BG, fg=PILL_ACTIVE_FG)
+                b.configure(bg=p["pill_active_bg"], fg=p["pill_active_fg"])
             else:
-                b.configure(bg=PILL_IDLE_BG, fg=PILL_IDLE_FG)
+                b.configure(bg=p["pill_idle_bg"], fg=p["pill_idle_fg"])
 
     def set_status_filter(self, val: str):
         self.var_status.set(val)
@@ -1359,6 +1507,17 @@ class ProfileMonitorApp:
         self.cfg["hide_generic"] = self.var_hide_generic.get()
         save_config(self.cfg)
 
+    def set_appearance_option(self, key: str, value: str):
+        self.cfg[key] = value
+        save_config(self.cfg)
+        self.apply_appearance()
+
+    def reset_appearance(self):
+        for k, v in DEFAULT_APPEARANCE.items():
+            self.cfg[k] = v
+        save_config(self.cfg)
+        self.apply_appearance()
+
     def reload_profiles_disk(self):
         self.profiles_cache = load_brave_profiles()
         self.force_refresh()
@@ -1370,46 +1529,33 @@ class ProfileMonitorApp:
             self._help_win.focus_force()
             return
 
+        p = self.pal
         win = tk.Toplevel(self.root)
         self._help_win = win
         win.title(f"Ayuda — Perfiles Brave v{APP_VERSION}")
         win.geometry("430x560")
         win.minsize(360, 420)
-        win.configure(bg=BG)
+        win.configure(bg=p["bg"])
         win.attributes("-topmost", True)
         win.bind("<Escape>", lambda _e: win.destroy())
 
-        # Header
-        hdr = tk.Frame(win, bg=BG, padx=16, pady=12)
+        hdr = tk.Frame(win, bg=p["bg"], padx=16, pady=12)
         hdr.pack(fill="x")
-        tk.Label(
-            hdr,
-            text="Guía de uso y soporte",
-            font=("Segoe UI Semibold", 12),
-            fg=FG,
-            bg=BG,
-        ).pack(side="left")
-        tk.Label(
-            hdr,
-            text=f"v{APP_VERSION}",
-            font=("Segoe UI", 8),
-            fg=FG_MUTED,
-            bg=BG,
-        ).pack(side="right", pady=(3, 0))
+        tk.Label(hdr, text="Guía de uso y soporte", font=self.f(12, "semibold"), fg=p["fg"], bg=p["bg"]).pack(side="left")
+        tk.Label(hdr, text=f"v{APP_VERSION}", font=self.f(8), fg=p["fg_muted"], bg=p["bg"]).pack(side="right", pady=(3, 0))
 
-        tk.Frame(win, bg=HAIRLINE, height=1).pack(fill="x")
+        tk.Frame(win, bg=p["hairline"], height=1).pack(fill="x")
 
-        # Scrollable content
-        body = tk.Frame(win, bg=BG)
+        body = tk.Frame(win, bg=p["bg"])
         body.pack(fill="both", expand=True, padx=14, pady=10)
 
         txt = tk.Text(
             body,
-            bg=BG,
-            fg=FG,
+            bg=p["bg"],
+            fg=p["fg"],
             bd=0,
             wrap="word",
-            font=("Segoe UI", 9),
+            font=self.f(9),
             padx=4,
             pady=4,
             spacing1=2,
@@ -1422,9 +1568,8 @@ class ProfileMonitorApp:
         txt.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
 
-        txt.tag_configure("h", font=("Segoe UI Semibold", 10), foreground="#ffffff", spacing1=10, spacing3=4)
-        txt.tag_configure("p", font=("Segoe UI", 9), foreground="#e4e4e7")
-        txt.tag_configure("b", font=("Segoe UI Semibold", 9), foreground="#ffffff")
+        txt.tag_configure("h", font=self.f(10, "semibold"), foreground=p["fg"], spacing1=10, spacing3=4)
+        txt.tag_configure("p", font=self.f(9), foreground=p["fg_muted"])
 
         sections = [
             ("¿Qué NO toca este programa? (Seguridad)", [
@@ -1440,27 +1585,23 @@ class ProfileMonitorApp:
                 "• Te permite saltar, minimizar, abrir o cerrar cualquier perfil con 1 clic.",
             ]),
             ("Cómo usarlo", [
-                "• Pestañas: Alertas (solo con avisos), Abiertos, Todos (para abrir cerrados) e Historial (últimos avisos con hora).",
+                "• Pestañas: Alertas, Abiertos, Todos, Historial y Estilo (personalización).",
                 "• 1 clic en un perfil abierto: lo trae al frente y limpia el aviso.",
                 "• Botón '–': minimiza esa ventana. Botón 'Abrir': lanza un perfil cerrado.",
                 "• Clic derecho en cualquier perfil: Traer al frente, Minimizar, Cerrar ventana, Favorito (★), Renombrar alias o Editar nota.",
             ]),
             ("Burbuja flotante y atajo rápido", [
                 "• Al minimizar (_) o tocar (×), aparece la burbuja 'B'. Se puede arrastrar a cualquier esquina y recuerda su posición.",
-                "• Solo muestra el círculo rojo con el número cuando hay una notificación real.",
+                "• Solo muestra el círculo de color con el número cuando hay una notificación real.",
                 "• Atajo global: Ctrl + Alt + P muestra u oculta el Monitor desde cualquier programa.",
                 "• Para cerrar el programa del todo: clic derecho en la burbuja o junto al reloj → Salir.",
             ]),
-            ("Botones de abajo", [
-                "• Fijo: mantiene el Monitor siempre visible encima.",
-                "• Sonido: activa o silencia el sonido de alerta.",
-                "• Sin vacíos: oculta perfiles genéricos sin nombre ('Perfil 1').",
-                "• Auto: abre el Monitor automáticamente al prender la PC.",
-                "• Recargar: actualiza la lista de perfiles y busca nuevas versiones.",
+            ("Personalización (pestaña Estilo)", [
+                "• Cambia entre tema Oscuro o Claro, tamaño de tipografía, color de la burbuja y color de alertas en vivo.",
             ]),
-            ("Actualizaciones y nota importante", [
-                "• Si sale una versión nueva, aparecerá arriba el botón 'Actualizar' (1 clic, no borra favoritos, alias ni notas).",
-                "• Para recibir avisos en vivo, el perfil de Brave debe estar abierto (puede estar minimizado) en la pestaña de Facebook o Messenger.",
+            ("Botones de abajo y actualizaciones", [
+                "• Fijo: siempre visible · Sonido: alerta sonora · Sin vacíos: oculta 'Perfil 1' · Auto: arranca con Windows.",
+                "• Si sale una versión nueva, aparecerá arriba 'Actualizar' (1 clic, conserva toda tu configuración).",
             ]),
         ]
 
@@ -1471,18 +1612,18 @@ class ProfileMonitorApp:
 
         txt.configure(state="disabled")
 
-        tk.Frame(win, bg=HAIRLINE, height=1).pack(fill="x")
-        ftr = tk.Frame(win, bg=BG, padx=16, pady=10)
+        tk.Frame(win, bg=p["hairline"], height=1).pack(fill="x")
+        ftr = tk.Frame(win, bg=p["bg"], padx=16, pady=10)
         ftr.pack(fill="x")
         tk.Button(
             ftr,
             text="Cerrar",
             command=win.destroy,
-            font=("Segoe UI", 9, "bold"),
-            bg=PILL_ACTIVE_BG,
-            fg=PILL_ACTIVE_FG,
-            activebackground="#e4e4e7",
-            activeforeground=PILL_ACTIVE_FG,
+            font=self.f(9, "bold"),
+            bg=p["pill_active_bg"],
+            fg=p["pill_active_fg"],
+            activebackground=p["surface_hover"],
+            activeforeground=p["fg"],
             bd=0,
             padx=14,
             pady=4,
@@ -1616,13 +1757,14 @@ class ProfileMonitorApp:
         self.force_refresh()
 
     def show_context_menu(self, event, item: dict):
+        p = self.pal
         menu = tk.Menu(
             self.root,
             tearoff=0,
-            bg=SURFACE,
-            fg=FG,
-            activebackground=SURFACE_HOVER,
-            activeforeground=FG,
+            bg=p["surface"],
+            fg=p["fg"],
+            activebackground=p["surface_hover"],
+            activeforeground=p["fg"],
             bd=0,
         )
         if item["is_open"]:
@@ -1635,10 +1777,7 @@ class ProfileMonitorApp:
             menu.add_command(label="Cerrar ventana", command=lambda h=hwnd: self.close_profile_window(h))
             menu.add_separator()
         else:
-            menu.add_command(
-                label="Abrir perfil",
-                command=lambda d=item["dir_name"]: self.launch_profile(d),
-            )
+            menu.add_command(label="Abrir perfil", command=lambda d=item["dir_name"]: self.launch_profile(d))
             menu.add_separator()
 
         fav_label = "Quitar de favoritos" if item["is_fav"] else "Marcar como favorito  ★"
@@ -1658,6 +1797,7 @@ class ProfileMonitorApp:
 
     def refresh_once(self):
         windows = scan_brave_windows()
+        p = self.pal
 
         open_by_profile: dict[str, list[dict]] = {}
         for w in windows:
@@ -1685,12 +1825,7 @@ class ProfileMonitorApp:
             key_str = f"Brave:{norm_dir}"
             pinfo = self.profiles_cache.get(
                 norm_dir,
-                {
-                    "dir_name": norm_dir.capitalize(),
-                    "norm_dir": norm_dir,
-                    "display_name": norm_dir,
-                    "user_name": "",
-                },
+                {"dir_name": norm_dir.capitalize(), "norm_dir": norm_dir, "display_name": norm_dir, "user_name": ""},
             )
             base_name = pinfo["display_name"]
             alias = aliases.get(key_str, "").strip()
@@ -1783,8 +1918,7 @@ class ProfileMonitorApp:
             items.append(item)
             items_by_key[norm_dir] = item
 
-        # Sync floating bubble badge even while minimized/hidden
-        self.bubble.update_counts(total_alerts, total_open)
+        self.bubble.update_counts(total_alerts)
 
         if newly_alerted:
             names = ", ".join(f"{n} ({c})" for n, c in newly_alerted[:3])
@@ -1799,13 +1933,28 @@ class ProfileMonitorApp:
                     pass
 
         if total_alerts > 0:
-            self.lbl_summary.config(text=f"{total_open} abiertos  ·  {total_alerts} avisos", fg="#f87171")
+            self.lbl_summary.config(text=f"{total_open} abiertos  ·  {total_alerts} avisos", fg=p["alert"])
             self.root.title(f"({total_alerts}) Perfiles · Brave")
         else:
-            self.lbl_summary.config(text=f"{total_open} abiertos", fg=FG_MUTED)
+            self.lbl_summary.config(text=f"{total_open} abiertos", fg=p["fg_muted"])
             self.root.title("Perfiles · Brave")
 
         f_status = self.var_status.get()
+
+        if f_status == "Estilo":
+            sig = (
+                "STYLE",
+                self.cfg.get("theme"),
+                self.cfg.get("font_size"),
+                self.cfg.get("bubble_color"),
+                self.cfg.get("alert_color"),
+            )
+            if sig == self.last_render_signature:
+                return
+            self.last_render_signature = sig
+            self._render_style_tab()
+            return
+
         if f_status == "Historial":
             f_search = self.var_search.get().strip().lower()
             hist = [
@@ -1813,7 +1962,13 @@ class ProfileMonitorApp:
                 for h in self.alert_history
                 if (not f_search or f_search in f"{h['name']} {h['title']}".lower())
             ]
-            sig = ("HIST", tuple((h["time"], h["key_str"], h["delta"], h["title"]) for h in hist))
+            sig = (
+                "HIST",
+                self.cfg.get("theme"),
+                self.cfg.get("font_size"),
+                self.cfg.get("alert_color"),
+                tuple((h["time"], h["key_str"], h["delta"], h["title"]) for h in hist),
+            )
             if sig == self.last_render_signature:
                 return
             self.last_render_signature = sig
@@ -1851,16 +2006,14 @@ class ProfileMonitorApp:
             filtered.append(it)
 
         filtered.sort(
-            key=lambda x: (
-                -x["unread"],
-                not x["is_fav"],
-                not x["is_open"],
-                x["shown_name"].lower(),
-            )
+            key=lambda x: (-x["unread"], not x["is_fav"], not x["is_open"], x["shown_name"].lower())
         )
 
         sig = (
             "LIST",
+            self.cfg.get("theme"),
+            self.cfg.get("font_size"),
+            self.cfg.get("alert_color"),
             tuple(
                 (
                     it["key_str"],
@@ -1881,66 +2034,200 @@ class ProfileMonitorApp:
 
         self._render_rows(filtered)
 
+    def _render_style_tab(self):
+        for child in self.list_frame.winfo_children():
+            child.destroy()
+
+        p = self.pal
+        wrap = tk.Frame(self.list_frame, bg=p["bg"], padx=16, pady=14)
+        wrap.pack(fill="both", expand=True)
+
+        # 1. Tema
+        tk.Label(wrap, text="Tema", font=self.f(10, "semibold"), fg=p["fg"], bg=p["bg"], anchor="w").pack(fill="x")
+        row_theme = tk.Frame(wrap, bg=p["bg"])
+        row_theme.pack(fill="x", pady=(6, 16))
+        cur_theme = self.cfg.get("theme", "dark")
+        for label, val in (("Oscuro", "dark"), ("Claro", "light")):
+            active = cur_theme == val
+            tk.Button(
+                row_theme,
+                text=label,
+                command=lambda v=val: self.set_appearance_option("theme", v),
+                font=self.f(9, "bold"),
+                bg=p["pill_active_bg"] if active else p["surface"],
+                fg=p["pill_active_fg"] if active else p["fg"],
+                activebackground=p["surface_hover"],
+                activeforeground=p["fg"],
+                bd=0,
+                padx=14,
+                pady=6,
+                cursor="hand2",
+            ).pack(side="left", padx=(0, 8))
+
+        # 2. Tamaño de tipografía
+        tk.Label(wrap, text="Tamaño de tipografía", font=self.f(10, "semibold"), fg=p["fg"], bg=p["bg"], anchor="w").pack(fill="x")
+        row_font = tk.Frame(wrap, bg=p["bg"])
+        row_font.pack(fill="x", pady=(6, 16))
+        cur_font = self.cfg.get("font_size", "normal")
+        for label, val in (("Chica", "small"), ("Normal", "normal"), ("Grande", "large")):
+            active = cur_font == val
+            tk.Button(
+                row_font,
+                text=label,
+                command=lambda v=val: self.set_appearance_option("font_size", v),
+                font=self.f(9, "bold"),
+                bg=p["pill_active_bg"] if active else p["surface"],
+                fg=p["pill_active_fg"] if active else p["fg"],
+                activebackground=p["surface_hover"],
+                activeforeground=p["fg"],
+                bd=0,
+                padx=12,
+                pady=6,
+                cursor="hand2",
+            ).pack(side="left", padx=(0, 8))
+
+        # 3. Color de burbuja
+        tk.Label(wrap, text="Color de burbuja flotante", font=self.f(10, "semibold"), fg=p["fg"], bg=p["bg"], anchor="w").pack(fill="x")
+        row_bub = tk.Frame(wrap, bg=p["bg"])
+        row_bub.pack(fill="x", pady=(8, 16))
+        cur_bub = self.cfg.get("bubble_color", "#16181c")
+        for _name, hex_c in BUBBLE_SWATCHES:
+            sel = cur_bub.lower() == hex_c.lower()
+            outer = tk.Frame(
+                row_bub,
+                bg=p["fg"] if sel else p["hairline"],
+                padx=2,
+                pady=2,
+            )
+            outer.pack(side="left", padx=(0, 8))
+            btn = tk.Button(
+                outer,
+                text="✓" if sel else "",
+                command=lambda c=hex_c: self.set_appearance_option("bubble_color", c),
+                bg=hex_c,
+                fg="#111214" if is_light_color(hex_c) else "#ffffff",
+                activebackground=hex_c,
+                activeforeground="#111214" if is_light_color(hex_c) else "#ffffff",
+                bd=0,
+                width=3,
+                height=1,
+                font=("Segoe UI", 9, "bold"),
+                cursor="hand2",
+            )
+            btn.pack()
+
+        # 4. Color de notificación
+        tk.Label(wrap, text="Color de notificaciones y avisos", font=self.f(10, "semibold"), fg=p["fg"], bg=p["bg"], anchor="w").pack(fill="x")
+        row_al = tk.Frame(wrap, bg=p["bg"])
+        row_al.pack(fill="x", pady=(8, 18))
+        cur_al = self.cfg.get("alert_color", "#ef4444")
+        for _name, hex_c in ALERT_SWATCHES:
+            sel = cur_al.lower() == hex_c.lower()
+            outer = tk.Frame(
+                row_al,
+                bg=p["fg"] if sel else p["hairline"],
+                padx=2,
+                pady=2,
+            )
+            outer.pack(side="left", padx=(0, 8))
+            btn = tk.Button(
+                outer,
+                text="✓" if sel else "",
+                command=lambda c=hex_c: self.set_appearance_option("alert_color", c),
+                bg=hex_c,
+                fg="#111214" if is_light_color(hex_c) else "#ffffff",
+                activebackground=hex_c,
+                activeforeground="#111214" if is_light_color(hex_c) else "#ffffff",
+                bd=0,
+                width=3,
+                height=1,
+                font=("Segoe UI", 9, "bold"),
+                cursor="hand2",
+            )
+            btn.pack()
+
+        # Live preview of the bubble
+        tk.Label(wrap, text="Vista previa de burbuja con aviso", font=self.f(9), fg=p["fg_muted"], bg=p["bg"], anchor="w").pack(fill="x", pady=(0, 6))
+        prev = tk.Canvas(wrap, width=64, height=64, bg=p["bg"], highlightthickness=0)
+        prev.pack(anchor="w", pady=(0, 16))
+        fill_c = p["bubble"]
+        prev.create_oval(6, 10, 52, 56, fill=fill_c, outline=p["alert"], width=2)
+        prev.create_text(29, 33, text="B", fill=p["bubble_fg"], font=("Segoe UI Semibold", 15))
+        prev.create_oval(34, 4, 58, 28, fill=p["alert"], outline=p["bg"], width=2)
+        prev.create_text(46, 16, text="2", fill=p["alert_fg"], font=("Segoe UI", 8, "bold"))
+
+        # Reset button
+        tk.Frame(wrap, bg=p["hairline"], height=1).pack(fill="x", pady=(0, 12))
+        tk.Button(
+            wrap,
+            text="Restablecer valores por defecto",
+            command=self.reset_appearance,
+            font=self.f(8),
+            bg=p["surface"],
+            fg=p["fg"],
+            activebackground=p["surface_hover"],
+            activeforeground=p["fg"],
+            bd=0,
+            padx=12,
+            pady=6,
+            cursor="hand2",
+        ).pack(anchor="w")
+
     def _render_history(self, hist: list[dict], items_by_key: dict):
         for child in self.list_frame.winfo_children():
             child.destroy()
 
+        p = self.pal
         if not hist:
             tk.Label(
                 self.list_frame,
                 text="Aún no entraron avisos en esta sesión",
-                font=("Segoe UI", 9),
-                fg=FG_MUTED,
-                bg=BG,
+                font=self.f(9),
+                fg=p["fg_muted"],
+                bg=p["bg"],
                 pady=48,
             ).pack(fill="x")
             return
 
-        bar = tk.Frame(self.list_frame, bg=BG, padx=16, pady=6)
+        bar = tk.Frame(self.list_frame, bg=p["bg"], padx=16, pady=6)
         bar.pack(fill="x")
-        tk.Label(
-            bar,
-            text=f"Últimos {len(hist)} avisos",
-            font=("Segoe UI", 8),
-            fg=FG_MUTED,
-            bg=BG,
-        ).pack(side="left")
+        tk.Label(bar, text=f"Últimos {len(hist)} avisos", font=self.f(8), fg=p["fg_muted"], bg=p["bg"]).pack(side="left")
         tk.Button(
             bar,
             text="Limpiar",
             command=self.clear_history,
-            font=("Segoe UI", 8),
-            bg=SURFACE,
-            fg=FG,
-            activebackground=SURFACE_HOVER,
-            activeforeground=FG,
+            font=self.f(8),
+            bg=p["surface"],
+            fg=p["fg"],
+            activebackground=p["surface_hover"],
+            activeforeground=p["fg"],
             bd=0,
             padx=8,
             pady=2,
             cursor="hand2",
         ).pack(side="right")
 
-        tk.Frame(self.list_frame, bg=HAIRLINE, height=1).pack(fill="x", padx=16)
+        tk.Frame(self.list_frame, bg=p["hairline"], height=1).pack(fill="x", padx=16)
 
         for h in hist:
-            row = tk.Frame(self.list_frame, bg=BG, padx=16, pady=9)
+            row = tk.Frame(self.list_frame, bg=p["bg"], padx=16, pady=9)
             row.pack(fill="x")
 
-            top = tk.Frame(row, bg=BG)
+            top = tk.Frame(row, bg=p["bg"])
             top.pack(fill="x")
 
-            t_lbl = tk.Label(top, text=h["time"], font=("Segoe UI", 8), fg=FG_MUTED, bg=BG)
+            t_lbl = tk.Label(top, text=h["time"], font=self.f(8), fg=p["fg_muted"], bg=p["bg"])
             t_lbl.pack(side="left", padx=(0, 8))
 
-            n_lbl = tk.Label(top, text=h["name"], font=("Segoe UI Semibold", 9), fg=FG, bg=BG, cursor="hand2")
+            n_lbl = tk.Label(top, text=h["name"], font=self.f(9, "semibold"), fg=p["fg"], bg=p["bg"], cursor="hand2")
             n_lbl.pack(side="left")
 
             tk.Label(
                 top,
                 text=h["delta"],
-                font=("Segoe UI", 8, "bold"),
-                fg="#ffffff",
-                bg=DOT_ALERT,
+                font=self.f(8, "bold"),
+                fg=p["alert_fg"],
+                bg=p["alert"],
                 padx=5,
                 pady=1,
             ).pack(side="right")
@@ -1948,10 +2235,10 @@ class ProfileMonitorApp:
             sub_txt = h["title"]
             if len(sub_txt) > 48:
                 sub_txt = sub_txt[:45] + "…"
-            s_lbl = tk.Label(row, text=sub_txt, font=("Segoe UI", 8), fg=FG_MUTED, bg=BG, anchor="w", cursor="hand2")
+            s_lbl = tk.Label(row, text=sub_txt, font=self.f(8), fg=p["fg_muted"], bg=p["bg"], anchor="w", cursor="hand2")
             s_lbl.pack(fill="x", padx=(36, 0), pady=(2, 0))
 
-            tk.Frame(self.list_frame, bg=HAIRLINE, height=1).pack(fill="x", padx=16)
+            tk.Frame(self.list_frame, bg=p["hairline"], height=1).pack(fill="x", padx=16)
 
             def on_click(_e, entry=h):
                 cur_it = items_by_key.get(entry["norm_dir"])
@@ -1967,6 +2254,7 @@ class ProfileMonitorApp:
         for child in self.list_frame.winfo_children():
             child.destroy()
 
+        p = self.pal
         if not items:
             msg = "Sin resultados"
             if self.var_status.get() == "Alertas":
@@ -1976,16 +2264,16 @@ class ProfileMonitorApp:
             tk.Label(
                 self.list_frame,
                 text=msg,
-                font=("Segoe UI", 9),
-                fg=FG_MUTED,
-                bg=BG,
+                font=self.f(9),
+                fg=p["fg_muted"],
+                bg=p["bg"],
                 pady=48,
             ).pack(fill="x")
             return
 
         for it in items:
             has_alert = it["unread"] > 0
-            row_bg = SURFACE_ALERT if has_alert else BG
+            row_bg = p["surface_alert"] if has_alert else p["bg"]
 
             row = tk.Frame(self.list_frame, bg=row_bg, padx=16, pady=10)
             row.pack(fill="x")
@@ -1993,20 +2281,20 @@ class ProfileMonitorApp:
             top = tk.Frame(row, bg=row_bg)
             top.pack(fill="x")
 
-            dot_color = DOT_ALERT if has_alert else (DOT_OPEN if it["is_open"] else DOT_CLOSED)
+            dot_color = p["alert"] if has_alert else (p["dot_open"] if it["is_open"] else p["dot_closed"])
             dot = tk.Label(top, text="●", font=("Segoe UI", 7), fg=dot_color, bg=row_bg)
             dot.pack(side="left", padx=(0, 8))
 
             fav_lbl = None
             if it["is_fav"]:
-                fav_lbl = tk.Label(top, text="★", font=("Segoe UI", 9), fg=FG, bg=row_bg)
+                fav_lbl = tk.Label(top, text="★", font=self.f(9), fg=p["fg"], bg=row_bg)
                 fav_lbl.pack(side="left", padx=(0, 4))
 
             name_lbl = tk.Label(
                 top,
                 text=it["shown_name"],
-                font=("Segoe UI Semibold", 10),
-                fg=FG,
+                font=self.f(10, "semibold"),
+                fg=p["fg"],
                 bg=row_bg,
                 cursor="hand2",
             )
@@ -2016,9 +2304,9 @@ class ProfileMonitorApp:
                 tk.Label(
                     top,
                     text=it["badge_text"] or str(it["unread"]),
-                    font=("Segoe UI", 8, "bold"),
-                    fg="#ffffff",
-                    bg=DOT_ALERT,
+                    font=self.f(8, "bold"),
+                    fg=p["alert_fg"],
+                    bg=p["alert"],
                     padx=6,
                     pady=1,
                 ).pack(side="right")
@@ -2029,11 +2317,11 @@ class ProfileMonitorApp:
                     top,
                     text="–",
                     command=lambda h=hwnd: minimize_window(h),
-                    font=("Segoe UI", 10),
+                    font=self.f(10),
                     bg=row_bg,
-                    fg=FG,
+                    fg=p["fg"],
                     activebackground=row_bg,
-                    activeforeground=FG,
+                    activeforeground=p["fg"],
                     bd=0,
                     padx=6,
                     cursor="hand2",
@@ -2043,11 +2331,11 @@ class ProfileMonitorApp:
                     top,
                     text="Abrir",
                     command=lambda d=it["dir_name"]: self.launch_profile(d),
-                    font=("Segoe UI", 8),
-                    bg=SURFACE,
-                    fg=FG,
-                    activebackground=SURFACE_HOVER,
-                    activeforeground=FG,
+                    font=self.f(8),
+                    bg=p["surface"],
+                    fg=p["fg"],
+                    activebackground=p["surface_hover"],
+                    activeforeground=p["fg"],
                     bd=0,
                     padx=9,
                     pady=2,
@@ -2064,8 +2352,8 @@ class ProfileMonitorApp:
                 sub_lbl = tk.Label(
                     row,
                     text=t,
-                    font=("Segoe UI", 8),
-                    fg="#fecaca" if has_alert else FG_MUTED,
+                    font=self.f(8),
+                    fg=p["alert_sub_fg"] if has_alert else p["fg_muted"],
                     bg=row_bg,
                     anchor="w",
                     cursor="hand2",
@@ -2075,14 +2363,14 @@ class ProfileMonitorApp:
                 sub_lbl = tk.Label(
                     row,
                     text=it["note"],
-                    font=("Segoe UI", 8),
-                    fg=FG_MUTED,
+                    font=self.f(8),
+                    fg=p["fg_muted"],
                     bg=row_bg,
                     anchor="w",
                 )
                 sub_lbl.pack(fill="x", padx=(15, 0), pady=(2, 0))
 
-            tk.Frame(self.list_frame, bg=HAIRLINE, height=1).pack(fill="x", padx=16)
+            tk.Frame(self.list_frame, bg=p["hairline"], height=1).pack(fill="x", padx=16)
 
             hover_targets = [row, top, dot, name_lbl]
             if fav_lbl:
@@ -2090,8 +2378,8 @@ class ProfileMonitorApp:
             if sub_lbl:
                 hover_targets.append(sub_lbl)
 
-            def on_enter(_e, widgets=hover_targets, base=row_bg):
-                bg_h = "#381c22" if base == SURFACE_ALERT else SURFACE
+            def on_enter(_e, widgets=hover_targets, is_al=has_alert):
+                bg_h = p["surface_alert_hover"] if is_al else p["surface"]
                 for w in widgets:
                     try:
                         w.configure(bg=bg_h)
