@@ -39,7 +39,7 @@ import winreg
 import winsound
 from pathlib import Path
 
-APP_VERSION = "1.1.1"
+APP_VERSION = "1.1.2"
 GITHUB_REPO = "Diegohernan1994/monitor-facebook"
 
 # ---------------------------------------------------------------------------
@@ -200,8 +200,18 @@ user32.GetMessageW.argtypes = [POINTER(MSG), wintypes.HWND, wintypes.UINT, winty
 user32.GetMessageW.restype = wintypes.BOOL
 user32.TranslateMessage.argtypes = [POINTER(MSG)]
 user32.DispatchMessageW.argtypes = [POINTER(MSG)]
+user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+user32.FindWindowW.restype = wintypes.HWND
 kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
 kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+kernel32.CreateMutexW.argtypes = [c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+kernel32.CreateMutexW.restype = wintypes.HANDLE
+kernel32.GetLastError.restype = wintypes.DWORD
+
+ERROR_ALREADY_EXISTS = 183
+SINGLE_INSTANCE_MUTEX = "Local\\MonitorPerfilesBrave_SingleInstance_v1"
+TRAY_WINDOW_CLASS = "MonitorPerfilesTrayWindow_v1"
+WM_SHOW_EXISTING = 0x0400 + 25
 
 SW_RESTORE = 9
 SW_MINIMIZE = 6
@@ -322,9 +332,12 @@ class TrayAndHotkeyService:
 
     def _run(self):
         hinst = kernel32.GetModuleHandleW(None)
-        cls_name = f"MonitorPerfilesTray_{os.getpid()}"
+        cls_name = TRAY_WINDOW_CLASS
 
         def wndproc(hwnd, msg, wparam, lparam):
+            if msg == WM_SHOW_EXISTING:
+                self.on_toggle_show(force_show=True)
+                return 0
             if msg == WM_HOTKEY and wparam == HOTKEY_ID:
                 self.on_toggle_show()
                 return 0
@@ -2508,7 +2521,21 @@ class ProfileMonitorApp:
         self.root.after(1500, self.poll_loop)
 
 
+def acquire_single_instance_lock():
+    """Return mutex handle if this is the only instance; otherwise wake existing instance and return None."""
+    handle = kernel32.CreateMutexW(None, False, SINGLE_INSTANCE_MUTEX)
+    if kernel32.GetLastError() == ERROR_ALREADY_EXISTS:
+        existing_hwnd = user32.FindWindowW(TRAY_WINDOW_CLASS, None)
+        if existing_hwnd:
+            user32.PostMessageW(existing_hwnd, WM_SHOW_EXISTING, 0, 0)
+        return None
+    return handle
+
+
 def main():
+    _mutex_handle = acquire_single_instance_lock()
+    if _mutex_handle is None:
+        return
     root = tk.Tk()
     ProfileMonitorApp(root)
     root.mainloop()
