@@ -38,7 +38,7 @@ import winreg
 import winsound
 from pathlib import Path
 
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.0.2"
 GITHUB_REPO = "Diegohernan1994/monitor-facebook"
 
 # ---------------------------------------------------------------------------
@@ -1200,6 +1200,21 @@ class ProfileMonitorApp:
 
         tk.Button(
             footer,
+            text="?",
+            command=self.open_help_window,
+            font=("Segoe UI", 8, "bold"),
+            bg=SURFACE,
+            fg=FG,
+            activebackground=SURFACE_HOVER,
+            activeforeground=FG,
+            bd=0,
+            padx=7,
+            pady=2,
+            cursor="hand2",
+        ).pack(side="right", padx=(6, 0))
+
+        tk.Button(
+            footer,
             text="Recargar",
             command=self.reload_profiles_disk,
             font=("Segoe UI", 8),
@@ -1347,6 +1362,131 @@ class ProfileMonitorApp:
         self.profiles_cache = load_brave_profiles()
         self.force_refresh()
         self.check_updates_async()
+
+    def open_help_window(self):
+        if getattr(self, "_help_win", None) and self._help_win.winfo_exists():
+            self._help_win.lift()
+            self._help_win.focus_force()
+            return
+
+        win = tk.Toplevel(self.root)
+        self._help_win = win
+        win.title(f"Ayuda — Perfiles Brave v{APP_VERSION}")
+        win.geometry("430x560")
+        win.minsize(360, 420)
+        win.configure(bg=BG)
+        win.attributes("-topmost", True)
+        win.bind("<Escape>", lambda _e: win.destroy())
+
+        # Header
+        hdr = tk.Frame(win, bg=BG, padx=16, pady=12)
+        hdr.pack(fill="x")
+        tk.Label(
+            hdr,
+            text="Guía de uso y soporte",
+            font=("Segoe UI Semibold", 12),
+            fg=FG,
+            bg=BG,
+        ).pack(side="left")
+        tk.Label(
+            hdr,
+            text=f"v{APP_VERSION}",
+            font=("Segoe UI", 8),
+            fg=FG_MUTED,
+            bg=BG,
+        ).pack(side="right", pady=(3, 0))
+
+        tk.Frame(win, bg=HAIRLINE, height=1).pack(fill="x")
+
+        # Scrollable content
+        body = tk.Frame(win, bg=BG)
+        body.pack(fill="both", expand=True, padx=14, pady=10)
+
+        txt = tk.Text(
+            body,
+            bg=BG,
+            fg=FG,
+            bd=0,
+            wrap="word",
+            font=("Segoe UI", 9),
+            padx=4,
+            pady=4,
+            spacing1=2,
+            spacing3=4,
+            highlightthickness=0,
+            cursor="arrow",
+        )
+        sb = ttk.Scrollbar(body, orient="vertical", command=txt.yview, style="Minimal.Vertical.TScrollbar")
+        txt.configure(yscrollcommand=sb.set)
+        txt.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+
+        txt.tag_configure("h", font=("Segoe UI Semibold", 10), foreground="#ffffff", spacing1=10, spacing3=4)
+        txt.tag_configure("p", font=("Segoe UI", 9), foreground="#e4e4e7")
+        txt.tag_configure("b", font=("Segoe UI Semibold", 9), foreground="#ffffff")
+
+        sections = [
+            ("¿Qué NO toca este programa? (Seguridad)", [
+                "• NO inicia sesión ni pide contraseñas de Facebook, Gmail ni Brave.",
+                "• NO lee mensajes, contraseñas guardadas, cookies ni historial.",
+                "• NO instala extensiones ni modifica páginas de Facebook.",
+                "• NO usa bots ni automatizaciones: 0% riesgo de bloqueos o checkpoints.",
+                "• NO envía datos personales a internet (solo consulta si hay actualización).",
+            ]),
+            ("¿Qué SÍ hace?", [
+                "• Lee los nombres de tus perfiles de Brave para mostrarlos ordenados.",
+                "• Vigila el título de las ventanas abiertas o minimizadas de Brave (ej. '(1) Messenger', '(2) Facebook', 'Recibidos (6.069)') y te avisa apenas entra una consulta nueva.",
+                "• Te permite saltar, minimizar, abrir o cerrar cualquier perfil con 1 clic.",
+            ]),
+            ("Cómo usarlo", [
+                "• Pestañas: Alertas (solo con avisos), Abiertos, Todos (para abrir cerrados) e Historial (últimos avisos con hora).",
+                "• 1 clic en un perfil abierto: lo trae al frente y limpia el aviso.",
+                "• Botón '–': minimiza esa ventana. Botón 'Abrir': lanza un perfil cerrado.",
+                "• Clic derecho en cualquier perfil: Traer al frente, Minimizar, Cerrar ventana, Favorito (★), Renombrar alias o Editar nota.",
+            ]),
+            ("Burbuja flotante y atajo rápido", [
+                "• Al minimizar (_) o tocar (×), aparece la burbuja 'B'. Se puede arrastrar a cualquier esquina y recuerda su posición.",
+                "• Solo muestra el círculo rojo con el número cuando hay una notificación real.",
+                "• Atajo global: Ctrl + Alt + P muestra u oculta el Monitor desde cualquier programa.",
+                "• Para cerrar el programa del todo: clic derecho en la burbuja o junto al reloj → Salir.",
+            ]),
+            ("Botones de abajo", [
+                "• Fijo: mantiene el Monitor siempre visible encima.",
+                "• Sonido: activa o silencia el sonido de alerta.",
+                "• Sin vacíos: oculta perfiles genéricos sin nombre ('Perfil 1').",
+                "• Auto: abre el Monitor automáticamente al prender la PC.",
+                "• Recargar: actualiza la lista de perfiles y busca nuevas versiones.",
+            ]),
+            ("Actualizaciones y nota importante", [
+                "• Si sale una versión nueva, aparecerá arriba el botón 'Actualizar' (1 clic, no borra favoritos, alias ni notas).",
+                "• Para recibir avisos en vivo, el perfil de Brave debe estar abierto (puede estar minimizado) en la pestaña de Facebook o Messenger.",
+            ]),
+        ]
+
+        for title, bullets in sections:
+            txt.insert("end", title + "\n", "h")
+            for line in bullets:
+                txt.insert("end", line + "\n", "p")
+
+        txt.configure(state="disabled")
+
+        tk.Frame(win, bg=HAIRLINE, height=1).pack(fill="x")
+        ftr = tk.Frame(win, bg=BG, padx=16, pady=10)
+        ftr.pack(fill="x")
+        tk.Button(
+            ftr,
+            text="Cerrar",
+            command=win.destroy,
+            font=("Segoe UI", 9, "bold"),
+            bg=PILL_ACTIVE_BG,
+            fg=PILL_ACTIVE_FG,
+            activebackground="#e4e4e7",
+            activeforeground=PILL_ACTIVE_FG,
+            bd=0,
+            padx=14,
+            pady=4,
+            cursor="hand2",
+        ).pack(side="right")
 
     def check_updates_async(self):
         if self.updating_now:
