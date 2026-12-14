@@ -38,7 +38,7 @@ import winreg
 import winsound
 from pathlib import Path
 
-APP_VERSION = "1.0.2"
+APP_VERSION = "1.0.3"
 GITHUB_REPO = "Diegohernan1994/monitor-facebook"
 
 # ---------------------------------------------------------------------------
@@ -1029,6 +1029,7 @@ class ProfileMonitorApp:
         # Header
         hdr = tk.Frame(self.root, bg=BG, padx=16, pady=14)
         hdr.pack(fill="x")
+        self.hdr_frame = hdr
 
         tk.Label(
             hdr,
@@ -1504,7 +1505,7 @@ class ProfileMonitorApp:
         self.lbl_update.config(text=f"Nueva versión {info['version']} disponible")
         self.btn_update.config(text="Actualizar", state="normal")
         if not self.update_frame.winfo_ismapped():
-            self.update_frame.pack(fill="x", after=self.root.winfo_children()[0])
+            self.update_frame.pack(fill="x", after=self.hdr_frame)
 
     def start_update(self):
         if self.updating_now or not self.pending_update:
@@ -1540,7 +1541,7 @@ class ProfileMonitorApp:
     def show_banner(self, text: str):
         self.lbl_banner.config(text=text)
         if not self.banner_frame.winfo_ismapped():
-            self.banner_frame.pack(fill="x", after=self.root.winfo_children()[0])
+            self.banner_frame.pack(fill="x", after=self.hdr_frame)
 
     def force_refresh(self):
         self.last_render_signature = None
